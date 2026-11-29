@@ -121,3 +121,58 @@ var tree = parser.lexpr();
 var builder = new LispyAstBuilderLexpr();
 var ast = builder.visitLexpr(tree);
 ```
+
+
+## Programme in Lispy L-Var
+
+Variablen-Deklaration, Blöcke und Variablen-Zugriff
+
+```clojure
+(def x : int 10)    ;; Variablen-Deklaration
+(+ x 5)             ;; Zugriff auf Variablen
+
+(def y : int)       ;; Defaultwert!
+
+
+(let ((a : int 2)   ;; Block mit lokalen Variablen a und b
+      (b : int 3))
+  (+ a b)
+  (+ x b))
+
+(+ x b)             ;; b ist hier nicht mehr sichtbar/gültig
+```
+
+### Konkrete Syntax
+
+```ebnf
+eform  ::= '(' '+' eform eform+ ')' | '(' '-' eform eform+ ')' | INT
+INT    ::= [0-9]+
+---
+eform  ::= '(' '*' eform eform+ ')' | '(' '/' eform eform+ ')' | '(' '-' eform ')'
+---
+
+eform  ::= ID
+sform  ::= eform
+         | '(' 'def' ID ':' type eform? ')'
+         | '(' 'let' '(' ltBdg* ')' sform+ ')'
+ltBdg  ::= '(' ID ':' type eform? ')'
+type   ::= 'int'
+ID     ::= [a-zA-Z][a-zA-Z_0-9]*
+
+lvar   ::= sform* EOF
+```
+
+### Abstrakte Syntax
+
+```ebnf
+Expr = IntLiteral(Int) | AddExpr(Expr, Expr) | SubExpr(Expr, Expr)
+---
+Expr = MulExpr(Expr, Expr) | DivExpr(Expr, Expr)
+---
+
+Expr = VarExpr(String)
+Stmt = ExprStmt(Expr) | VarDecl(String, Type, Expr?) | BlockStmt([Stmt])
+Type = IntType
+
+Lvar = [Stmt]
+```
