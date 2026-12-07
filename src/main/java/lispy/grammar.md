@@ -176,3 +176,81 @@ Type = IntType
 
 Lvar = [Stmt]
 ```
+
+
+## Programme in Lispy L-If
+
+Bool, Vergleiche, Kontrollfluss: If/Else, Times
+
+```clojure
+(def x : int 10)
+
+(< 4 (+ 2 x))               ;; true
+(== 4 (+ 2 x))              ;; false
+(== 10 x)                   ;; true
+
+(def y : bool true)
+y                           ;; true
+
+(== y true)                 ;; true
+(< y true)                  ;; error (Type Checker)
+(== y x)                    ;; error (Type Checker)
+
+
+(if (< 1 x) 1 (else 2))     ;; 1
+
+(if x 1 (else 2))           ;; 1
+(if 0 1 (else 2))           ;; 2
+
+
+(times 3 (i) (+ i x))       ;; 10 11 12
+```
+
+### Konkrete Syntax
+
+```ebnf
+eform ::= '(' '+' eform eform+ ')' | '(' '-' eform eform+ ')' | INT
+INT   ::= [0-9]+
+---
+eform ::= '(' '*' eform eform+ ')' | '(' '/' eform eform+ ')' | '(' '-' eform ')'
+---
+eform ::= ID
+sform ::= eform
+        | '(' 'def' ID ':' type eform? ')'
+        | '(' 'let' '(' ltBdg* ')' sform+ ')'
+ltBdg ::= '(' ID ':' type eform? ')'
+type  ::= 'int'
+ID    ::= [a-zA-Z][a-zA-Z_0-9]*
+---
+
+eform ::= 'true' | 'false'
+eform ::= '(' '<' eform eform ')' | '(' '>' eform eform ')'
+        | '(' '==' eform eform ')' | '(' '!=' eform eform ')'
+sform ::= '(' 'if' eform sform+ elseb? ')'
+        | '(' 'times' eform '(' ID ')'  sform+ ')'
+elseb ::= '(' 'else' sform+ ')'
+type  ::= 'bool'
+
+lif   ::= sform* EOF
+```
+
+### Abstrakte Syntax
+
+```ebnf
+Expr = IntLiteral(Int) | AddExpr(Expr, Expr) | SubExpr(Expr, Expr)
+---
+Expr = MulExpr(Expr, Expr) | DivExpr(Expr, Expr)
+---
+Expr = VarExpr(String)
+Stmt = ExprStmt(Expr) | VarDecl(String, Type, Expr?) | BlockStmt([Stmt])
+Type = IntType
+---
+
+Expr = BoolLiteral(Bool) | LessThanExpr(Expr, Expr) | GreaterThanExpr(Expr, Expr)
+     | EqualsExpr(Expr, Expr) | NotEqualsExpr(Expr, Expr)
+Stmt = IfStmt(Expr, BlockStmt([Stmt], BlockStmt([Stmt])
+     | TimesStmt(Expr, String, BlockStmt([Stmt])
+Type = BoolType
+
+Lif  = [Stmt]
+```
