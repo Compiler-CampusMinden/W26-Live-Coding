@@ -3,8 +3,12 @@ package lispy;
 import java.util.*;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
+
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
+
+import static java.util.stream.Collectors.joining;
 
 //region Common
 
@@ -223,21 +227,25 @@ interface Value {}
 record IntVal(int v) implements Value {}
 
 class InterpreterLint {
-  public Value eval(Expr expr) {
-    return switch (expr) {
-      case IntLiteral(var val) -> new IntVal(val);
+    public Value eval(Expr expr) {
+        return switch (expr) {
+            case IntLiteral(var val) -> new IntVal(val);
 
-      case AddExpr(var lhs, var rhs) -> {
-        int a = asInt(eval(lhs));
-        int b = asInt(eval(rhs));
-        yield new IntVal(a + b);
-      }
+            case AddExpr(var lhs, var rhs) -> {
+                int a = asInt(eval(lhs));
+                int b = asInt(eval(rhs));
+                yield new IntVal(a + b);
+            }
 
-      // TODO: SubExpr
+            case SubExpr(var lhs, var rhs) -> {
+                int a = asInt(eval(lhs));
+                int b = asInt(eval(rhs));
+                yield new IntVal(a - b);
+            }
 
-      default -> throw new RuntimeException("unexpected value");
-    };
-  }
+            default -> throw new RuntimeException("unexpected value");
+        };
+    }
 
   protected int asInt(Value v) {
     if (v instanceof IntVal(var val)) return val;
@@ -256,23 +264,37 @@ class LispyLexprAstBuilder extends LispyBaseVisitor<Object> {
         return asExpr(visit(ctx.eform()));
     }
 
+    // EForm
     @Override
-    public Expr visitMulExpr(LispyParser.MulExprContext ctx) {
-        return ctx.eform().stream()
-            .map(this::visit)
-            .map(this::asExpr)
-            .reduce(MulExpr::new)
-            .orElseThrow();
+    public Expr visitUnMinusExpr(LispyParser.UnMinusExprContext ctx) {
+        Expr e = asExpr(visit(ctx.eform()));
+        return new SubExpr(new IntLiteral(0), e);
     }
 
     @Override
     public Expr visitAddExpr(LispyParser.AddExprContext ctx) {
-        return ctx.eform().stream()
-            .map(this::visit)
-            .map(this::asExpr)
-            .reduce(AddExpr::new)
-            .orElseThrow();
+        List<Expr> ops = ctx.eform().stream().map(this::visit).map(this::asExpr).toList();
+        return ops.stream().reduce(AddExpr::new).orElseThrow();
     }
+
+    @Override
+    public Expr visitSubExpr(LispyParser.SubExprContext ctx) {
+        List<Expr> ops = ctx.eform().stream().map(this::visit).map(this::asExpr).toList();
+        return ops.stream().reduce(SubExpr::new).orElseThrow();
+    }
+
+    @Override
+    public Expr visitMulExpr(LispyParser.MulExprContext ctx) {
+        List<Expr> ops = ctx.eform().stream().map(this::visit).map(this::asExpr).toList();
+        return ops.stream().reduce(MulExpr::new).orElseThrow();
+    }
+
+    @Override
+    public Expr visitDivExpr(LispyParser.DivExprContext ctx) {
+        List<Expr> ops = ctx.eform().stream().map(this::visit).map(this::asExpr).toList();
+        return ops.stream().reduce(DivExpr::new).orElseThrow();
+    }
+
 
     @Override
     public Expr visitNumberExpr(LispyParser.NumberExprContext ctx) {
@@ -289,19 +311,23 @@ class LispyLexprAstBuilder extends LispyBaseVisitor<Object> {
 // Runtime
 // ---------------------------
 class InterpreterLexpr extends InterpreterLint {
-  @Override
-  public Value eval(Expr expr) {
-    return switch (expr) {
-      case MulExpr(Expr lhs, Expr rhs) -> {
-        int a = asInt(eval(lhs));
-        int b = asInt(eval(rhs));
-        yield new IntVal(a * b);
-      }
-      // TODO DivExpr
+    @Override
+    public Value eval(Expr expr) {
+        return switch (expr) {
+            case MulExpr(Expr lhs, Expr rhs) -> {
+                int a = asInt(eval(lhs));
+                int b = asInt(eval(rhs));
+                yield new IntVal(a * b);
+            }
+            case DivExpr(Expr lhs, Expr rhs) -> {
+                int a = asInt(eval(lhs));
+                int b = asInt(eval(rhs));
+                yield new IntVal(a / b);
+            }
 
-      default -> super.eval(expr);
-    };
-  }
+            default -> super.eval(expr);
+        };
+    }
 }
 //endregion
 
@@ -326,7 +352,7 @@ record ExprStmt(Expr expr) implements Stmt {}
 record BlockStmt(List<Stmt> stmts) implements Stmt {}
 
 interface Type { String name(); }
-enum BuiltinType implements Type { INT, BOOL }
+enum BuiltinType implements Type { INT, BOOL, VOID }
 
 // ---------------------------
 // AST-Builder
@@ -385,9 +411,9 @@ class LispyLvarAstBuilder extends LispyLexprAstBuilder {
   // x : int
   // x : int 42
   @Override
-  public Stmt visitBinding(LispyParser.BindingContext b) {
+  public VarDecl visitBinding(LispyParser.BindingContext b) {
     String name = b.ID().getText();
-    Type type = typeFrom(b.type().getText());
+    Type type = visitType(b.type());
 
     Optional<Expr> init = Optional.empty();
     if (b.eform() != null) init = Optional.of(asExpr(visit(b.eform())));
@@ -450,84 +476,95 @@ record Scope(Scope parent, Map<String, Stmt> symbols) {
 record Resolution(Stmt decl, int depth) {}
 
 class SemaInfo {
-  public Scope globalScope = new Scope();
-  public Env globalEnv = new Env();
+    public Scope globalScope = new Scope();
+    public Env globalEnv = new Env();
 
-  public Map<Stmt, Scope> symbols = new IdentityHashMap<>();
-  public Map<Expr, Resolution> decls = new IdentityHashMap<>();
+    public Map<Stmt, Scope> symbols = new IdentityHashMap<>();
+    public Map<Expr, Resolution> decls = new IdentityHashMap<>();
 
-  public Map<Expr, Type> types = new IdentityHashMap<>();
+    public Map<Expr, Type> types = new IdentityHashMap<>();
+
+    public SemaInfo preloadFun(BuiltinFunDef function) {
+        FunDecl decl = function.toFuncDecl();
+        Callable value = function.toCallable();
+
+        globalScope.bind(function.name(), decl);
+        globalEnv.define(function.name(), value);
+        return this;
+    }
 }
 
 class NameResolverLvar {
-  protected SemaInfo sema;
-  protected Scope scope;
+    protected SemaInfo sema;
+    protected Scope scope;
 
-  /** entry point */
-  public SemaInfo resolve(List<Stmt> stmts, SemaInfo semaInfo) {
-    sema = semaInfo;
-    scope = sema.globalScope;
+    /** entry point */
+    public SemaInfo resolve(List<Stmt> stmts, SemaInfo semaInfo) {
+        sema = semaInfo;
+        scope = sema.globalScope;
 
-    stmts.forEach(this::resolve);
-    return sema;
-  }
-
-  // === Traversal ===
-
-  protected void resolve(Stmt stmt) {
-    sema.symbols.put(stmt, scope);
-
-    switch (stmt) {
-      // === L_Var ===
-      case ExprStmt(var e) -> resolve(e);
-
-      case VarDecl(var name, Type type, var init) -> {
-        init.ifPresent(this::resolve); // resolve rhs first: init can't contain current variable
-        resolve(type);
-        scope.bind(name, stmt);
-      }
-
-      case BlockStmt(var s) -> {
-        beginScope();
-        s.forEach(this::resolve);
-        endScope();
-      }
-
-      default -> throw new RuntimeException("unexpected statement");
+        stmts.forEach(this::resolve);
+        return sema;
     }
-  }
 
-  protected void resolve(Expr expr) {
-    switch (expr) {
-      // === L_Int ===
-      case IntLiteral _ -> {} // nothing to do
-      case AddExpr(var l, var r) -> List.of(l, r).forEach(this::resolve);
+    // === Traversal ===
 
-      // === L_Expr ===
-      case MulExpr(var l, var r) -> List.of(l, r).forEach(this::resolve);
+    protected void resolve(Stmt stmt) {
+        sema.symbols.put(stmt, scope);
 
-      // === L_Var ===
-      case VarExpr e -> {
-        var res = scope.resolve(e.name());
-        sema.decls.put(e, res);
-      }
+        switch (stmt) {
+            // === L_Var ===
+            case ExprStmt(var e) -> resolve(e);
 
-      default -> throw new RuntimeException("unexpected expression");
+            case VarDecl(var name, Type type, var init) -> {
+                init.ifPresent(this::resolve); // resolve rhs first: init can't contain current variable
+                resolve(type);
+                scope.bind(name, stmt);
+            }
+
+            case BlockStmt(var s) -> {
+                beginScope();
+                s.forEach(this::resolve);
+                endScope();
+            }
+
+            default -> throw new RuntimeException("unexpected statement");
+        }
     }
-  }
 
-  protected void resolve(Type type) {} // nothing to do here
+    protected void resolve(Expr expr) {
+        switch (expr) {
+            // === L_Int ===
+            case IntLiteral _ -> {} // nothing to do
+            case AddExpr(var l, var r) -> List.of(l, r).forEach(this::resolve);
+            case SubExpr(var l, var r) -> List.of(l, r).forEach(this::resolve);
 
-  // === Helper ===
+            // === L_Expr ===
+            case MulExpr(var l, var r) -> List.of(l, r).forEach(this::resolve);
+            case DivExpr(var l, var r) -> List.of(l, r).forEach(this::resolve);
 
-  protected void beginScope() {
-    scope = new Scope(scope);
-  }
+            // === L_Var ===
+            case VarExpr e -> {
+                var res = scope.resolve(e.name());
+                sema.decls.put(e, res);
+            }
 
-  protected void endScope() {
-    if (scope.parent() == null) throw new RuntimeException("no parent scope available");
-    scope = scope.parent();
-  }
+            default -> throw new RuntimeException("unexpected expression");
+        }
+    }
+
+    protected void resolve(Type type) {} // nothing to do here
+
+    // === Helper ===
+
+    protected void beginScope() {
+        scope = new Scope(scope);
+    }
+
+    protected void endScope() {
+        if (scope.parent() == null) throw new RuntimeException("no parent scope available");
+        scope = scope.parent();
+    }
 }
 
 // ---------------------------
@@ -604,7 +641,7 @@ class InterpreterLvar extends InterpreterLexpr {
   // === Helper ===
 
   /** default values */
-  public Value defaultFor(Type t) {
+  protected Value defaultFor(Type t) {
     if (t == BuiltinType.INT) return new IntVal(0);
     throw new RuntimeException("(internal error) unsupported type");
   }
@@ -633,7 +670,7 @@ class LispyLifAstBuilder extends LispyLvarAstBuilder {
 
     @Override
     public List<Stmt> visitLif(LispyParser.LifContext ctx) {
-        return ctx.sform().stream().map(this::visit).map(Stmt.class::cast).toList();
+        return ctx.sform().stream().map(this::visit).map(this::asStmt).toList();
     }
 
     // ---------------------------
@@ -931,7 +968,7 @@ class InterpreterLif extends InterpreterLvar {
 
     /** default values */
     @Override
-    public Value defaultFor(Type t) {
+    protected Value defaultFor(Type t) {
         if (t == BuiltinType.BOOL) return new BoolVal(false);
         return super.defaultFor(t);
     }
@@ -966,41 +1003,456 @@ class InterpreterLif extends InterpreterLvar {
 }
 //endregion
 
+//region L-Fun
+
+// ---------------------------
+// AST
+// ---------------------------
+record CallExpr(Expr callee, List<Expr> args) implements Expr {}
+
+record FunDecl(String name, Type type, List<VarDecl> params, BlockStmt body) implements Stmt {}
+record ReturnStmt(Expr returnExpr) implements Stmt {}
+
+record FunType(List<Type> params, Type type) implements Type {
+    @Override
+    public String name() {
+        return "(" + params.stream().map(Type::name).collect(joining(", ")) + ") -> " + type.name();
+    }
+}
+
+
+// ---------------------------
+// AST-Builder
+// ---------------------------
+class LispyLfunAstBuilder extends LispyLifAstBuilder {
+
+    @Override
+    public List<Stmt> visitLfun(LispyParser.LfunContext ctx) {
+        return ctx.sform().stream().map(this::visit).map(this::asStmt).toList();
+    }
+
+    // ---------------------------
+    // Expressions
+    // ---------------------------
+
+    // EForm
+    @Override
+    public Expr visitCallExpr(LispyParser.CallExprContext ctx) {
+        Expr callee = asExpr(visit(ctx.eform(0)));
+        List<Expr> args = ctx.eform().stream().skip(1).map(this::visit).map(this::asExpr).toList();
+        return new CallExpr(callee, args);
+    }
+
+    // ---------------------------
+    // Statements
+    // ---------------------------
+
+    // (defn name ((x : int) (y : int)) : int body...)
+    @Override
+    public Stmt visitFunDecl(LispyParser.FunDeclContext ctx) {
+        String name = ctx.ID().getText();
+        Type retType = visitType(ctx.type());
+
+        List<VarDecl> params =
+            ctx.param().stream().map(LispyParser.ParamContext::binding).map(this::visitBinding).toList();
+
+        List<Stmt> bodyStmts = ctx.sform().stream().map(this::visit).map(this::asStmt).toList();
+        BlockStmt body = new BlockStmt(bodyStmts);
+
+        return new FunDecl(name, retType, params, body);
+    }
+
+    // (return expr)
+    @Override
+    public Stmt visitReturnStmt(LispyParser.ReturnStmtContext ctx) {
+        Expr e = asExpr(visit(ctx.eform()));
+        return new ReturnStmt(e);
+    }
+
+    // ---------------------------
+    // Types
+    // ---------------------------
+
+    @Override
+    public Type visitType(LispyParser.TypeContext ctx) {
+        if (ctx.r != null) {
+            List<Type> params = ctx.p.stream().map(this::visitType).toList();
+            Type result = visitType(ctx.r);
+            return new FunType(params, result);
+        }
+
+        return super.visitType(ctx);
+    }
+
+    @Override
+    protected Type typeFrom(String s) {
+        return switch (s) {
+            case "void" -> BuiltinType.VOID;
+            default -> super.typeFrom(s);
+        };
+    }
+}
+
+
+// ---------------------------
+// Semantische Analyse
+// ---------------------------
+class NameResolverLfun extends NameResolverLif {
+
+    /** entry point */
+    @Override
+    public SemaInfo resolve(List<Stmt> stmts, SemaInfo semaInfo) {
+        hoistFunctions(stmts, semaInfo.globalScope); // pseudo forward declarations
+        return super.resolve(stmts, semaInfo);
+    }
+
+    // === Traversal ===
+
+    @Override
+    protected void resolve(Stmt stmt) {
+        sema.symbols.put(stmt, scope);
+
+        switch (stmt) {
+            case FunDecl(var name, var type, var params, var body) -> {
+                // scope.bind(name, stmt) already done via hoistFunctions()
+                resolve(type);
+
+                beginScope(); // first scope: parameter scope
+
+                params.forEach(this::resolve);
+                resolve(body); // produces second scope for body
+
+                endScope();
+            }
+
+            case BlockStmt(var s) -> {
+                beginScope();
+                hoistFunctions(s, scope); // pseudo forward declarations
+                s.forEach(this::resolve);
+                endScope();
+            }
+
+            case ReturnStmt(var e) -> resolve(e);
+
+            default -> super.resolve(stmt);
+        }
+    }
+
+    @Override
+    protected void resolve(Expr expr) {
+        switch (expr) {
+            case CallExpr(var callee, var args) -> {
+                resolve(callee);
+                args.forEach(this::resolve);
+            }
+
+            default -> super.resolve(expr);
+        }
+    }
+
+    // === Helper ===
+
+    protected void hoistFunctions(List<Stmt> stmts, Scope scope) {
+        for (Stmt s : stmts) if (s instanceof FunDecl f) scope.bind(f.name(), s);
+    }
+}
+
+class TypeCheckerLfun extends TypeCheckerLif {
+    protected Deque<Type> funStack;
+
+    /** entry point */
+    @Override
+    public SemaInfo check(List<Stmt> stmts, SemaInfo semaInfo) {
+        funStack = new ArrayDeque<>();
+        return super.check(stmts, semaInfo);
+    }
+
+    // === Traversal ===
+
+    @Override
+    protected void check(Stmt stmt) {
+        scope = sema.symbols.get(stmt);
+
+        switch (stmt) {
+            case FunDecl(var name, var type, var params, var body) -> {
+                check(type);
+
+                funStack.push(type); // for ReturnStmt
+                params.forEach(this::check);
+                check(body);
+                funStack.pop();
+            }
+
+            case ReturnStmt(var e) -> {
+                if (funStack.isEmpty()) throw new RuntimeException("return outside function");
+                Type expectedType = funStack.peek();
+                Type returnType = check(e);
+                checkTypes(expectedType, returnType);
+            }
+
+            default -> super.check(stmt);
+        }
+    }
+
+    @Override
+    protected Type check(Expr expr) {
+        Type type =
+            switch (expr) {
+                case CallExpr(var callee, var args) -> {
+                    Type calleeType = check(callee);
+                    if (!(calleeType instanceof FunType(var params, var ft)))
+                        throw new RuntimeException("call: function expected");
+
+                    if (callee instanceof VarExpr v && sema.decls.get(v).decl() instanceof FunDecl f)
+                        checkArgsWithDefaults(args, f.params()); // use default params if needed
+                    else checkFullArguments(args, params); // no default params in closures
+
+                    yield ft;
+                }
+
+                case VarExpr e -> {
+                    Stmt decl = sema.decls.get(e).decl();
+                    yield switch (decl) {
+                        case FunDecl f -> funType(f);
+                        default -> super.check(e);
+                    };
+                }
+
+                default -> super.check(expr);
+            };
+
+        sema.types.put(expr, type);
+        return type;
+    }
+
+    // === Helper ===
+
+    protected FunType funType(FunDecl f) {
+        return new FunType(f.params().stream().map(VarDecl::type).toList(), f.type());
+    }
+
+    protected void checkArgsWithDefaults(List<Expr> args, List<VarDecl> params) {
+        // #args > #params is an error
+        if (args.size() > params.size()) throw new RuntimeException("arguments in funcall exceed params in fundecl");
+
+        // remaining params must have init expression (default value)
+        boolean missingInit =
+            params.stream().skip(args.size()).map(VarDecl::init).anyMatch(Optional::isEmpty);
+        if (missingInit) throw new RuntimeException("found at least one remaining param w/o init expression");
+
+        // check matching types: args vs. params (from left side of params)
+        List<Type> paramTypes = params.stream().limit(args.size()).map(VarDecl::type).toList();
+        checkFullArguments(args, paramTypes);
+    }
+
+    protected void checkFullArguments(List<Expr> args, List<Type> params) {
+        // #args != #params is an error
+        if (args.size() != params.size()) throw new RuntimeException("call to closure: need as many args as params");
+
+        // check matching types: args vs. params
+        for (int i = 0; i < args.size(); i++) {
+            Type param = check(params.get(i)); // param: check for class types
+            Type arg = check(args.get(i)); // arg: type of expr
+            checkTypes(param, arg); // compare types: expected=param, actual=arg
+        }
+    }
+}
+
+
+// ---------------------------
+// Runtime
+// ---------------------------
+enum UnitVal implements Value { UNIT }
+
+interface Callable extends Value {}
+record FunVal(List<VarDecl> params, BlockStmt body, Env closureEnv) implements Callable {}
+interface NativeFunVal extends Callable {
+    Value apply(List<Value> args);
+}
+
+class ReturnSignal extends RuntimeException {
+    private Value value;
+    public ReturnSignal(Value val) {
+        value = val;
+    }
+    public Value value() {
+        return value;
+    }
+}
+
+class InterpreterLfun extends InterpreterLif {
+
+    /** entry point */
+    public Value interpret(List<Stmt> stmts, SemaInfo semaInfo) {
+        hoistFunctions(stmts, semaInfo.globalEnv); // pseudo forward declarations
+        return super.interpret(stmts, semaInfo);
+    }
+
+    // === Traversal ===
+
+    @Override
+    public void exec(Stmt stmt) {
+        switch (stmt) {
+            case FunDecl _ -> {
+                // env.define(name, new FunVal(params, body, env)) already done via hoistFunctions()
+            }
+
+            case BlockStmt(var s) -> {
+                env = new Env(env);
+                hoistFunctions(s, env); // pseudo forward declarations
+                s.forEach(this::exec);
+                env = env.parent();
+            }
+
+            case ReturnStmt(var e) -> {
+                Value v = eval(e);
+                throw new ReturnSignal(v);
+            }
+
+            default -> super.exec(stmt);
+        }
+    }
+
+    @Override
+    public Value eval(Expr expr) {
+        return switch (expr) {
+            case CallExpr(var callee, var args) -> {
+                var fn = eval(callee);
+
+                // call-by-value semantics
+                List<Value> as = args.stream().map(this::eval).map(this::copyValue).toList();
+
+                yield switch (fn) {
+                    case FunVal f -> apply(f, as);
+                    case NativeFunVal nf -> nf.apply(as);
+                    default -> throw new RuntimeException("(internal error) expected function");
+                };
+            }
+
+            default -> super.eval(expr);
+        };
+    }
+
+    // === Helper ===
+
+    public Value apply(FunVal fn, List<Value> args) {
+        Env previous = env;
+        env = new Env(fn.closureEnv());
+
+        // fill args list with default params (if needed)
+        List<Value> as =
+            Stream.concat(
+                    args.stream(),
+                    fn.params().stream()
+                        .skip(args.size())
+                        .map(VarDecl::init)
+                        .map(Optional::orElseThrow)
+                        .map(this::eval))
+                .toList();
+
+        // bind args to params in current env
+        for (int i = 0; i < as.size(); i++) {
+            String param = fn.params().get(i).name();
+            Value val = as.get(i);
+            env.define(param, val);
+        }
+
+        try {
+            exec(fn.body());
+        } catch (ReturnSignal ret) {
+            return ret.value();
+        } finally {
+            env = previous;
+        }
+
+        return UnitVal.UNIT;
+    }
+
+    protected void hoistFunctions(List<Stmt> stmts, Env env) {
+        for (Stmt s : stmts)
+            if (s instanceof FunDecl(var name, var type, var params, var body))
+                env.define(name, new FunVal(params, body, env));
+    }
+
+    protected Value copyValue(Value value) {
+        return value; // primitive values are records, nothing to do here
+    }
+
+    /** default values */
+    @Override
+    protected Value defaultFor(Type t) {
+        if (t == BuiltinType.VOID) return UnitVal.UNIT;
+        if (t instanceof FunType ft) return (NativeFunVal) _ -> defaultFor(ft.type());
+        return super.defaultFor(t);
+    }
+}
+
+
+// ---------------------------
+// Builtin Functions
+// ---------------------------
+
+record BuiltinFunDef(String name, Type type, List<Type> params, NativeFunVal impl) {
+
+    public FunDecl toFuncDecl() {
+        List<VarDecl> p = params.stream().map(t -> new VarDecl("", t)).toList();
+        BlockStmt b = new BlockStmt(List.of());
+        return new FunDecl(name, type, p, b);
+    }
+
+    public Callable toCallable() {
+        return impl();
+    }
+}
+
+class Builtins {
+    static BuiltinFunDef PRINT =
+        new BuiltinFunDef(
+            "print",
+            BuiltinType.VOID,
+            List.of(BuiltinType.INT),
+            args -> {
+                int x = asInt(args.getFirst());
+                IO.println(x);
+                return UnitVal.UNIT;
+            });
+
+    static int asInt(Value v) {
+        if (v instanceof IntVal(var val)) return val;
+        throw new RuntimeException("number expected");
+    }
+}
+//endregion
+
 //region Starter
 
 public class Demo {
   static void main() {
-    String source = """
-    (def x : int 10)
+      String source = """
+(def a : int 10)
 
-    (< 4 (+ 2 x))               ;; true
-    (== 4 (+ 2 x))              ;; false
-    (== 10 x)                   ;; true
+(defn bar () : int
+    (return 42))
 
-    (def y : bool true)
-    y                           ;; true
+(defn foo ((x:int)) : int
+    (+ x x)
+    (return (+ x a)))
 
-    (== y true)                 ;; true
-    (< y true)                  ;; error (Type Checker)
-    (== y x)                    ;; error (Type Checker)
+(defn wuppie ((x:int) (y:int 42)) : int
+    (return (+ x y)))
 
-
-    (if (< 1 x) 1 (else 2))     ;; 1
-
-    (if x 1 (else 2))           ;; 1
-    (if 0 1 (else 2))           ;; 2
-
-
-    (times 3 (i) (+ i x))       ;; 10 11 12
-    """;
+(print (bar))           ;; 42
+(print (foo 1))         ;; 11
+(print (wuppie 1))      ;; 43
+        """;
 
     List<Stmt> ast = antlrParsing(source);
 
-    SemaInfo sema = new SemaInfo();
-    new NameResolverLif().resolve(ast, sema);
-    new TypeCheckerLif().check(ast, sema);
+    SemaInfo sema = new SemaInfo().preloadFun(Builtins.PRINT);
+    new NameResolverLfun().resolve(ast, sema);
+    new TypeCheckerLfun().check(ast, sema);
 
-    var interpreter = new InterpreterLif();
+    var interpreter = new InterpreterLfun();
     Value val = interpreter.interpret(ast, sema);
 
     IO.println(val);
@@ -1012,10 +1464,10 @@ public class Demo {
     var tokens = new CommonTokenStream(lexer);
 
     var parser = new LispyParser(tokens);
-    var parsetree = parser.lif();
+    var parsetree = parser.lfun();
 
-    var builder = new LispyLifAstBuilder();
-    var ast = builder.visitLif(parsetree);
+    var builder = new LispyLfunAstBuilder();
+    var ast = builder.visitLfun(parsetree);
 
     return ast;
   }

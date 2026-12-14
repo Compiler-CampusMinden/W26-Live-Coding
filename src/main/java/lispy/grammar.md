@@ -248,9 +248,159 @@ Type = IntType
 
 Expr = BoolLiteral(Bool) | LessThanExpr(Expr, Expr) | GreaterThanExpr(Expr, Expr)
      | EqualsExpr(Expr, Expr) | NotEqualsExpr(Expr, Expr)
-Stmt = IfStmt(Expr, BlockStmt([Stmt], BlockStmt([Stmt])
-     | TimesStmt(Expr, String, BlockStmt([Stmt])
+Stmt = IfStmt(Expr, BlockStmt([Stmt]), BlockStmt([Stmt]))
+     | TimesStmt(Expr, String, BlockStmt([Stmt]))
 Type = BoolType
 
 Lif  = [Stmt]
+```
+
+
+## Programme in Lispy L-Fun
+
+Funktionen, Closures, Void
+
+```clojure
+(def a : int 10)
+
+(defn bar () : int
+    (return 42))
+
+(defn foo ((x:int)) : int
+    (+ x x)
+    (return (+ x a)))
+
+(defn wuppie ((x:int) (y:int 42)) : int
+    (return (+ x y)))
+
+(print (bar))           ;; 42
+(print (foo 1))         ;; 11
+(print (wuppie 1))      ;; 43
+```
+
+```clojure
+(def x : int 10)
+
+(defn foo () : int
+    (return (+ x 1)))               ;; global x
+
+
+(defn bar () : int
+    (def x : int 100)
+    (return (+ x 1)))               ;; local x (shadowing global x)
+
+
+(defn wuppie ((x:int)) : int        ;; parameter x (shadowing global x)
+    (def x : int 100)
+    (return (+ x 1)))               ;; local x (shadowing local x)
+
+(print (wuppie 3))                  ;; 101
+```
+
+```clojure
+(defn fact ((n : int)) : int
+    (if (== n 0)
+        (return 1)
+        (else (return (* n (fact (- n 1)))))))
+
+
+(fact 3)        ;; 6
+
+
+(defn countdown ((n:int)) : void
+    (if (< n 1)
+        (print 42)
+        (else
+            (print n)
+            (countdown (- n 1)))))
+
+(countdown 5)   ;; 5 4 3 2 1 42
+```
+
+```clojure
+(defn foo ((n : int)) : int
+  (if (== n 0)
+    (return 0)
+    (else (return (bar (- n 1))))))
+
+(defn bar ((n : int)) : int
+  (if (== n 0)
+    (return 1)
+    (else (return (foo (- n 1))))))
+
+
+(foo 4)         ;; (bar 3) -> (foo 2) -> (bar 1) -> (foo 0) -> 0
+```
+
+```clojure
+(defn makeAdder ((n:int)) : ((int) -> int)
+    (defn add ((x:int)) : int
+        (return (+ n x)))
+    (return add))
+
+
+(def addFive : ((int) -> int) (makeAdder 5))
+
+(addFive 3)         ;; 8
+
+(makeAdder 5)       ;; ((int) -> int)
+((makeAdder 5) 3)   ;; 8
+```
+
+### Konkrete Syntax
+
+```ebnf
+eform ::= '(' '+' eform eform+ ')' | '(' '-' eform eform+ ')' | INT
+INT   ::= [0-9]+
+---
+eform ::= '(' '*' eform eform+ ')' | '(' '/' eform eform+ ')' | '(' '-' eform ')'
+---
+eform ::= ID
+sform ::= eform
+        | '(' 'def' ID ':' type eform? ')'
+        | '(' 'let' '(' ltBdg* ')' sform+ ')'
+ltBdg ::= '(' ID ':' type eform? ')'
+type  ::= 'int'
+ID    ::= [a-zA-Z][a-zA-Z_0-9]*
+---
+eform ::= 'true' | 'false'
+eform ::= '(' '<' eform eform ')' | '(' '>' eform eform ')'
+        | '(' '==' eform eform ')' | '(' '!=' eform eform ')'
+sform ::= '(' 'if' eform sform+ elseb? ')'
+        | '(' 'times' eform '(' ID ')'  sform+ ')'
+elseb ::= '(' 'else' sform+ ')'
+type  ::= 'bool'
+---
+
+eform ::= '(' eform eform* ')'
+sform ::= '(' 'defn' ID '(' param* ')' ':' type sform+ ')'
+        | '(' 'return' eform ')'
+param ::= '(' ID ':' type eform? ')'
+type  ::= 'void' | '(' '(' type* ')' '->' type ')'
+
+lfun  ::= sform* EOF
+```
+
+### Abstrakte Syntax
+
+```ebnf
+Expr  = IntLiteral(Int) | AddExpr(Expr, Expr) | SubExpr(Expr, Expr)
+---
+Expr  = MulExpr(Expr, Expr) | DivExpr(Expr, Expr)
+---
+Expr  = VarExpr(String)
+Stmt  = ExprStmt(Expr) | VarDecl(String, Type, Expr?) | BlockStmt([Stmt])
+Type  = IntType
+---
+Expr  = BoolLiteral(Bool) | LessThanExpr(Expr, Expr) | GreaterThanExpr(Expr, Expr)
+      | EqualsExpr(Expr, Expr) | NotEqualsExpr(Expr, Expr)
+Stmt  = IfStmt(Expr, BlockStmt([Stmt]), BlockStmt([Stmt])) | TimesStmt(Expr, String, BlockStmt([Stmt]))
+Type  = BoolType
+---
+
+Expr  = CallExpr(Expr, [Expr])
+Stmt  = ReturnStmt(Expr) | FunDecl(String, Type, [VarDecl], BlockStmt([Stmt]))
+Type  = VoidType | FunType([Type], Type)
+
+Lfun  = [Stmt]
 ```

@@ -1,5 +1,6 @@
 grammar Lispy;
 
+lfun        : sform* EOF ;
 lif         : sform* EOF ;
 lvar        : sform* EOF ;
 lexpr       : eform EOF ;
@@ -13,6 +14,7 @@ eform       : '(' '*' eform eform+ ')'   #mulExpr
             | '(' '>' eform eform ')'    #greaterThanExpr
             | '(' '==' eform eform ')'   #equalsExpr
             | '(' '!=' eform eform ')'   #notEqualsExpr
+            | '(' eform eform* ')'       #callExpr
             | ID                         #varExpr
             | INT                        #numberExpr
             | BOOL                       #boolLit
@@ -23,6 +25,8 @@ sform       : exprStmt
             | letStmt
             | ifStmt
             | timesStmt
+            | funDecl
+            | returnStmt
             ;
 
 exprStmt    : eform ;
@@ -44,12 +48,19 @@ elseBranch  : '(' 'else' sform+ ')' ;
 // (times 7 (i) ...)
 timesStmt   : '(' 'times' eform '(' ID ')'  sform+ ')' ;
 
+// (defn name ((x : int) (y : int)) : int body...)
+funDecl     : '(' 'defn' ID '(' param* ')' ':' type sform+ ')' ;
+param       : '(' binding ')' ;
+returnStmt  : '(' 'return' eform ')' ;
+
 // x : int
 // x : int 42
 binding     :  ID ':' type eform? ;
 
 type        : 'int'
             | 'bool'
+            | 'void'
+            | '(' '(' p+=type* ')' '->' r=type ')'
             ;
 
 
