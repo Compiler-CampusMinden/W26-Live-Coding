@@ -248,8 +248,8 @@ Type = IntType
 
 Expr = BoolLiteral(Bool) | LessThanExpr(Expr, Expr) | GreaterThanExpr(Expr, Expr)
      | EqualsExpr(Expr, Expr) | NotEqualsExpr(Expr, Expr)
-Stmt = IfStmt(Expr, BlockStmt([Stmt]), BlockStmt([Stmt]))
-     | TimesStmt(Expr, String, BlockStmt([Stmt]))
+Stmt = IfStmt(Expr, BlockStmt, BlockStmt)
+     | TimesStmt(Expr, String, BlockStmt)
 Type = BoolType
 
 Lif  = [Stmt]
@@ -394,12 +394,12 @@ Type  = IntType
 ---
 Expr  = BoolLiteral(Bool) | LessThanExpr(Expr, Expr) | GreaterThanExpr(Expr, Expr)
       | EqualsExpr(Expr, Expr) | NotEqualsExpr(Expr, Expr)
-Stmt  = IfStmt(Expr, BlockStmt([Stmt]), BlockStmt([Stmt])) | TimesStmt(Expr, String, BlockStmt([Stmt]))
+Stmt  = IfStmt(Expr, BlockStmt, BlockStmt) | TimesStmt(Expr, String, BlockStmt)
 Type  = BoolType
 ---
 
 Expr  = CallExpr(Expr, [Expr])
-Stmt  = ReturnStmt(Expr) | FunDecl(String, Type, [VarDecl], BlockStmt([Stmt]))
+Stmt  = ReturnStmt(Expr) | FunDecl(String, Type, [VarDecl], BlockStmt)
 Type  = VoidType | FunType([Type], Type)
 
 Lfun  = [Stmt]
